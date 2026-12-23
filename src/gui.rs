@@ -108,6 +108,40 @@ fn date(s: &str, fmt: &str) -> String {
     }
     s.to_string()
 }
+fn five_hour_reset(reset: &str, now: i64) -> Option<String> {
+    let seconds = DateTime::parse_from_rfc3339(reset).ok()?.timestamp() - now;
+    let left = match seconds {
+        ..=0 => return Some("Сброс 5 ч прошёл".into()),
+        1..=59 => "< 1 мин".into(),
+        _ => {
+            let minutes = (seconds + 59) / 60;
+            match (minutes / 60, minutes % 60) {
+                (0, m) => format!("{m} мин"),
+                (h, 0) => format!("{h} ч"),
+                (h, m) => format!("{h} ч {m} мин"),
+            }
+        }
+    };
+    Some(format!("Сброс 5 ч через {left}"))
+}
+
+#[test]
+fn countdown_boundaries() {
+    let reset = "2026-12-24T03:06:00+03:00";
+    let at = DateTime::parse_from_rfc3339(reset).unwrap().timestamp();
+    for (seconds, label) in [
+        (18_000, "Сброс 5 ч через 5 ч"),
+        (7_801, "Сброс 5 ч через 2 ч 11 мин"),
+        (60, "Сброс 5 ч через 1 мин"),
+        (59, "Сброс 5 ч через < 1 мин"),
+        (0, "Сброс 5 ч прошёл"),
+        (-1, "Сброс 5 ч прошёл"),
+    ] {
+        assert_eq!(five_hour_reset(reset, at - seconds).as_deref(), Some(label));
+    }
+    assert_eq!(five_hour_reset("", at), None);
+}
+
 fn meter(ui: &Ui, p: Pos2, w: f32, label: &str, q: Option<&QuotaSnapshot>, color: Color32) {
     let v = remaining(q);
     let c = if v.is_some_and(|x| x < 12.) {
@@ -434,11 +468,18 @@ impl App {
             if Some(i) == active {
                 continue;
             }
-            let (r, _) = ui.allocate_exact_size(vec2(w, 66.), Sense::hover());
-            let p = r.min;
             let m = &self.meta[i];
+            let countdown = a
+                .subscription
+                .as_ref()
+                .filter(|_| !m.api)
+                .and_then(|s| s.five_hour.as_ref()?.reset_at.as_deref())
+                .and_then(|t| five_hour_reset(t, Local::now().timestamp()));
+            let h = if countdown.is_some() { 82. } else { 66. };
+            let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let p = r.min;
             ui.painter().rect_filled(r, 11., TILE);
-            avatar(ui, p + vec2(29., 33.), &a, false);
+            avatar(ui, p + vec2(29., h / 2.), &a, false);
             let desc = if m.api {
                 "API  ·  свой провайдер".into()
             } else if let Some(s) = &a.subscription {
@@ -452,11 +493,15 @@ impl App {
             } else {
                 format!("{}  ·  нет замера", m.plan)
             };
-            text(ui, p + vec2(55., 22.), w - 198., &a.name, 16., TXT);
-            text(ui, p + vec2(55., 44.), w - 194., &desc, 12.5, DIM);
+            let y = if countdown.is_some() { 19. } else { 22. };
+            text(ui, p + vec2(55., y), w - 198., &a.name, 16., TXT);
+            text(ui, p + vec2(55., y + 22.), w - 194., &desc, 12.5, DIM);
+            if let Some(label) = countdown {
+                text(ui, p + vec2(55., 62.), w - 194., &label, 12., MINT);
+            }
             if btn(
                 ui,
-                box_at(p + vec2(w - 139., 16.), 99., 34.),
+                box_at(p + vec2(w - 139., h / 2. - 17.), 99., 34.),
                 "Переключить",
                 LINE,
                 TXT,
@@ -472,7 +517,7 @@ impl App {
             }
             if btn(
                 ui,
-                box_at(p + vec2(w - 38., 16.), 31., 34.),
+                box_at(p + vec2(w - 38., h / 2. - 17.), 31., 34.),
                 "•••",
                 TILE,
                 DIM,
