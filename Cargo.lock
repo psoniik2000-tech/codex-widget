@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "codex-switcher"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64",

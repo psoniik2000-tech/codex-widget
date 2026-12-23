@@ -133,14 +133,14 @@ fn reset_label(period: &str, reset: &str, now: i64) -> Option<String> {
 }
 
 fn weekly_reset(s: &SubscriptionSnapshot, now: i64) -> Option<String> {
-    if remaining(s.five_hour.as_ref())? > 0.01 {
+    if remaining(s.weekly.as_ref())? > 0.01 {
         return None;
     }
     reset_label("7 д", s.weekly.as_ref()?.reset_at.as_deref()?, now)
 }
 
 #[test]
-fn weekly_only_when_five_hours_exhausted() {
+fn weekly_only_when_week_is_exhausted() {
     let mut s = SubscriptionSnapshot {
         weekly: Some(QuotaSnapshot {
             used: Some(20.),
@@ -149,18 +149,19 @@ fn weekly_only_when_five_hours_exhausted() {
         }),
         ..Default::default()
     };
-    assert_eq!(weekly_reset(&s, 0), None);
-    for used in [None, Some(99.9), Some(100.)] {
+    for used in [None, Some(20.), Some(99.9)] {
         s.five_hour = Some(QuotaSnapshot {
             used,
             limit: Some(100.),
             reset_at: None,
         });
-        assert_eq!(
-            weekly_reset(&s, 0).as_deref(),
-            (used == Some(100.)).then_some("Сброс 7 д через 2 д 4 ч")
-        );
+        assert_eq!(weekly_reset(&s, 0), None);
     }
+    s.weekly.as_mut().unwrap().used = Some(100.);
+    assert_eq!(
+        weekly_reset(&s, 0).as_deref(),
+        Some("Сброс 7 д через 2 д 4 ч")
+    );
     assert_eq!(
         weekly_reset(&s, 52 * 3600).as_deref(),
         Some("Сброс 7 д прошёл")
@@ -213,8 +214,24 @@ fn meter(ui: &Ui, p: Pos2, w: f32, label: &str, q: Option<&QuotaSnapshot>, color
     }
     let reset = q
         .and_then(|q| q.reset_at.as_deref())
-        .map(|s| format!("Сброс {}", date(s, "%d.%m в %H:%M")))
-        .unwrap_or_else(|| "Нет замера".into());
+        .and_then(|s| {
+            let week = label == "На неделю" && v.is_some_and(|x| x <= 0.01);
+            let five = label == "Остаток на 5 ч";
+            (week || five)
+                .then(|| {
+                    reset_label(
+                        if week { "7 д" } else { "5 ч" },
+                        s,
+                        Local::now().timestamp(),
+                    )
+                })
+                .flatten()
+        })
+        .unwrap_or_else(|| {
+            q.and_then(|q| q.reset_at.as_deref())
+                .map(|s| format!("Сброс {}", date(s, "%d.%m в %H:%M")))
+                .unwrap_or_else(|| "Нет замера".into())
+        });
     text(ui, p + vec2(0., 82.), w, &reset, 12.5, DIM);
 }
 fn avatar(ui: &Ui, p: Pos2, a: &Account, active: bool) {
