@@ -308,6 +308,10 @@ impl AppSettings {
         anyhow::ensure!(!self.pending(), "Сначала завершите вход");
         validate_file(&account.config_path, "config.toml")?;
         validate_file(&account.auth_path, "auth.json")?;
+        // Codex keeps interface and feature switches in config.toml. Save the
+        // currently active file back to its profile before loading another one.
+        // Otherwise a setting changed in Codex disappears on the next return.
+        self.save_current_config()?;
         // Keep the lock beside the configured backup directory. This makes the
         // operation testable with an isolated temporary settings directory and
         // avoids requiring write access to the process user's profile merely
@@ -365,6 +369,19 @@ impl AppSettings {
             restart_warning,
             backed_up,
         })
+    }
+
+    fn save_current_config(&self) -> Result<()> {
+        let Some(id) = self.current_account_id() else {
+            return Ok(());
+        };
+        let Some(account) = self.accounts.iter().find(|a| a.id == id) else {
+            return Ok(());
+        };
+        if !same_file(&self.active_config_path, &account.config_path).unwrap_or(false) {
+            atomic_replace(&self.active_config_path, &account.config_path)?;
+        }
+        Ok(())
     }
 }
 

@@ -133,7 +133,7 @@ fn reset_label(period: &str, reset: &str, now: i64) -> Option<String> {
 }
 
 fn weekly_reset(s: &SubscriptionSnapshot, now: i64) -> Option<String> {
-    if remaining(s.five_hour.as_ref())? != 0. {
+    if remaining(s.five_hour.as_ref())? > 0.01 {
         return None;
     }
     reset_label("7 д", s.weekly.as_ref()?.reset_at.as_deref()?, now)
