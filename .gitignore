@@ -1,0 +1,16 @@
+/target/
+/examples/
+*.exe
+*.zip
+*.log
+*.pdb
+*.tmp
+deps.txt
+.env*
+/accounts/
+/backups/
+auth.json*
+config*.toml
+settings.toml
+subscription.json
+*.jsonl
