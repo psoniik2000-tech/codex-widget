@@ -108,11 +108,18 @@ fn date(s: &str, fmt: &str) -> String {
     }
     s.to_string()
 }
-fn five_hour_reset(reset: &str, now: i64) -> Option<String> {
+fn reset_label(period: &str, reset: &str, now: i64) -> Option<String> {
     let seconds = DateTime::parse_from_rfc3339(reset).ok()?.timestamp() - now;
     let left = match seconds {
-        ..=0 => return Some("Сброс 5 ч прошёл".into()),
+        ..=0 => return Some(format!("Сброс {period} прошёл")),
         1..=59 => "< 1 мин".into(),
+        86400.. => {
+            let hours = (seconds + 3599) / 3600;
+            match (hours / 24, hours % 24) {
+                (d, 0) => format!("{d} д"),
+                (d, h) => format!("{d} д {h} ч"),
+            }
+        }
         _ => {
             let minutes = (seconds + 59) / 60;
             match (minutes / 60, minutes % 60) {
@@ -122,7 +129,44 @@ fn five_hour_reset(reset: &str, now: i64) -> Option<String> {
             }
         }
     };
-    Some(format!("Сброс 5 ч через {left}"))
+    Some(format!("Сброс {period} через {left}"))
+}
+
+fn weekly_reset(s: &SubscriptionSnapshot, now: i64) -> Option<String> {
+    if remaining(s.five_hour.as_ref())? != 0. {
+        return None;
+    }
+    reset_label("7 д", s.weekly.as_ref()?.reset_at.as_deref()?, now)
+}
+
+#[test]
+fn weekly_only_when_five_hours_exhausted() {
+    let mut s = SubscriptionSnapshot {
+        weekly: Some(QuotaSnapshot {
+            used: Some(20.),
+            limit: Some(100.),
+            reset_at: Some("1970-01-03T04:00:00Z".into()),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(weekly_reset(&s, 0), None);
+    for used in [None, Some(99.9), Some(100.)] {
+        s.five_hour = Some(QuotaSnapshot {
+            used,
+            limit: Some(100.),
+            reset_at: None,
+        });
+        assert_eq!(
+            weekly_reset(&s, 0).as_deref(),
+            (used == Some(100.)).then_some("Сброс 7 д через 2 д 4 ч")
+        );
+    }
+    assert_eq!(
+        weekly_reset(&s, 52 * 3600).as_deref(),
+        Some("Сброс 7 д прошёл")
+    );
+    s.weekly = None;
+    assert_eq!(weekly_reset(&s, 0), None);
 }
 
 #[test]
@@ -137,9 +181,12 @@ fn countdown_boundaries() {
         (0, "Сброс 5 ч прошёл"),
         (-1, "Сброс 5 ч прошёл"),
     ] {
-        assert_eq!(five_hour_reset(reset, at - seconds).as_deref(), Some(label));
+        assert_eq!(
+            reset_label("5 ч", reset, at - seconds).as_deref(),
+            Some(label)
+        );
     }
-    assert_eq!(five_hour_reset("", at), None);
+    assert_eq!(reset_label("5 ч", "", at), None);
 }
 
 fn meter(ui: &Ui, p: Pos2, w: f32, label: &str, q: Option<&QuotaSnapshot>, color: Color32) {
@@ -469,13 +516,19 @@ impl App {
                 continue;
             }
             let m = &self.meta[i];
-            let countdown = a
-                .subscription
-                .as_ref()
-                .filter(|_| !m.api)
+            let now = Local::now().timestamp();
+            let snapshot = a.subscription.as_ref().filter(|_| !m.api);
+            let countdown = snapshot
                 .and_then(|s| s.five_hour.as_ref()?.reset_at.as_deref())
-                .and_then(|t| five_hour_reset(t, Local::now().timestamp()));
-            let h = if countdown.is_some() { 82. } else { 66. };
+                .and_then(|t| reset_label("5 ч", t, now));
+            let weekly = snapshot.and_then(|s| weekly_reset(s, now));
+            let timers = [(countdown, MINT), (weekly, BLUE)];
+            let count = timers.iter().filter(|(label, _)| label.is_some()).count();
+            let h = match count {
+                0 => 66.,
+                1 => 82.,
+                _ => 102.,
+            };
             let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             let p = r.min;
             ui.painter().rect_filled(r, 11., TILE);
@@ -493,11 +546,22 @@ impl App {
             } else {
                 format!("{}  ·  нет замера", m.plan)
             };
-            let y = if countdown.is_some() { 19. } else { 22. };
+            let y = if count > 0 { 19. } else { 22. };
             text(ui, p + vec2(55., y), w - 198., &a.name, 16., TXT);
             text(ui, p + vec2(55., y + 22.), w - 194., &desc, 12.5, DIM);
-            if let Some(label) = countdown {
-                text(ui, p + vec2(55., 62.), w - 194., &label, 12., MINT);
+            for (line, (label, color)) in timers
+                .into_iter()
+                .filter_map(|(label, color)| Some((label?, color)))
+                .enumerate()
+            {
+                text(
+                    ui,
+                    p + vec2(55., 62. + line as f32 * 20.),
+                    w - 194.,
+                    &label,
+                    12.,
+                    color,
+                );
             }
             if btn(
                 ui,
